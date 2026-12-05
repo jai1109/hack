@@ -1,0 +1,577 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { Calendar, Download, RotateCcw } from 'lucide-react';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  DailyEarningsSummary,
+  DeliveryStatus,
+  DeliveryTask,
+  formatMoney,
+  PayRateConfig,
+} from './models/DeliveryTask';
+import {
+  createTaskInCloud,
+  DEFAULT_PAY_RATE,
+  deleteTaskFromCloud,
+  ensureUserProfile,
+  fetchPayRateSettings,
+  savePayRateSettings,
+  seedSampleShiftInCloud,
+  subscribeUserTasks,
+  transitionTaskStatusInCloud,
+  updatePendingTaskInCloud,
+} from './services/deliveryService';
+import { EarningsSummary } from './components/EarningsSummary';
+import { TaskEntryForm } from './components/TaskEntryForm';
+import { PayRatePanel } from './components/PayRatePanel';
+import { TaskLedgerTable } from './components/TaskLedgerTable';
+
+function formatReadableError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.error === 'string') {
+      return parsed.error;
+    }
+  } catch {
+    // Plain error message
+  }
+  return raw || 'An unexpected error occurred.';
+}
+
+function getNextSuggestedTaskId(tasks: DeliveryTask[]): string {
+  let maxNum = 100;
+  for (const task of tasks) {
+    const match = task.taskId.match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  return `DEL-${maxNum + 1}`;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [shiftDate, setShiftDate] = useState<string>(() => DeliveryTask.getTodayIsoDate());
+  const [payRate, setPayRate] = useState<PayRateConfig>(DEFAULT_PAY_RATE);
+  const [cloudTasks, setCloudTasks] = useState<DeliveryTask[]>([]);
+  const [localTasks, setLocalTasks] = useState<DeliveryTask[]>([]);
+
+  const [isLoadingCloud, setIsLoadingCloud] = useState(false);
+  const [isSubmittingTask, setIsSubmittingTask] = useState(false);
+  const [isSavingRate, setIsSavingRate] = useState(false);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Load user profile, pay rate settings, and subscribe to cloud tasks when authenticated
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudTasks([]);
+      setIsLoadingCloud(false);
+      return;
+    }
+
+    let isMounted = true;
+    let unsubscribeTasks: (() => void) | undefined;
+
+    const initCloudSession = async () => {
+      setIsLoadingCloud(true);
+      setBannerError(null);
+      try {
+        await ensureUserProfile(user);
+        const rates = await fetchPayRateSettings(user.uid);
+        if (!isMounted) return;
+        setPayRate(rates);
+
+        unsubscribeTasks = subscribeUserTasks(
+          user.uid,
+          (items) => {
+            if (!isMounted) return;
+            setCloudTasks(items);
+            setIsLoadingCloud(false);
+          },
+          (err) => {
+            if (!isMounted) return;
+            setBannerError(formatReadableError(err));
+            setIsLoadingCloud(false);
+          }
+        );
+      } catch (err) {
+        if (!isMounted) return;
+        setBannerError(formatReadableError(err));
+        setIsLoadingCloud(false);
+      }
+    };
+
+    void initCloudSession();
+
+    return () => {
+      isMounted = false;
+      if (unsubscribeTasks) {
+        unsubscribeTasks();
+      }
+    };
+  }, [authReady, user]);
+
+  const activeTasks = user ? cloudTasks : localTasks;
+
+  const shiftTasks = useMemo(
+    () => activeTasks.filter((t) => t.shiftDate === shiftDate),
+    [activeTasks, shiftDate]
+  );
+
+  const summary: DailyEarningsSummary = useMemo(
+    () => DeliveryTask.summarizeDaily(shiftTasks),
+    [shiftTasks]
+  );
+
+  const suggestedTaskId = useMemo(
+    () => getNextSuggestedTaskId(shiftTasks),
+    [shiftTasks]
+  );
+
+  const handleSignIn = async () => {
+    setBannerError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    }
+  };
+
+  const handleSignOut = async () => {
+    setBannerError(null);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    }
+  };
+
+  const handleAddTask = async (input: {
+    taskId: string;
+    distance: number;
+    status: DeliveryStatus;
+    notes: string;
+  }) => {
+    setBannerError(null);
+    setIsSubmittingTask(true);
+    try {
+      const docId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const task = new DeliveryTask({
+        id: docId,
+        taskId: input.taskId,
+        distance: input.distance,
+        status: input.status,
+        shiftDate,
+        basePay: payRate.basePay,
+        perKmRate: payRate.perKmRate,
+        notes: input.notes,
+        ownerId: user?.uid ?? 'local_partner',
+      });
+
+      if (user) {
+        await createTaskInCloud(user.uid, task);
+      } else {
+        setLocalTasks((prev) => [task, ...prev]);
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+      throw err;
+    } finally {
+      setIsSubmittingTask(false);
+    }
+  };
+
+  const handleTransitionStatus = async (
+    task: DeliveryTask,
+    nextStatus: 'completed' | 'cancelled'
+  ) => {
+    setBannerError(null);
+    setBusyTaskId(task.id);
+    try {
+      if (user) {
+        await transitionTaskStatusInCloud(user.uid, task, nextStatus);
+      } else {
+        setLocalTasks((prev) =>
+          prev.map((item) => (item.id === task.id ? item.withStatus(nextStatus) : item))
+        );
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    } finally {
+      setBusyTaskId(null);
+    }
+  };
+
+  const handleUpdatePendingDetails = async (
+    task: DeliveryTask,
+    distance: number,
+    notes: string
+  ) => {
+    setBannerError(null);
+    setBusyTaskId(task.id);
+    try {
+      if (user) {
+        await updatePendingTaskInCloud(user.uid, task, distance, notes);
+      } else {
+        setLocalTasks((prev) =>
+          prev.map((item) => (item.id === task.id ? item.withDetails(distance, notes) : item))
+        );
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    } finally {
+      setBusyTaskId(null);
+    }
+  };
+
+  const handleDeleteTask = async (task: DeliveryTask) => {
+    setBannerError(null);
+    setBusyTaskId(task.id);
+    try {
+      if (user) {
+        await deleteTaskFromCloud(user.uid, task.id);
+      } else {
+        setLocalTasks((prev) => prev.filter((item) => item.id !== task.id));
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    } finally {
+      setBusyTaskId(null);
+    }
+  };
+
+  const handleSavePayRate = async (nextConfig: PayRateConfig) => {
+    setBannerError(null);
+    setIsSavingRate(true);
+    try {
+      setPayRate(nextConfig);
+      if (user) {
+        await savePayRateSettings(user.uid, nextConfig);
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+      throw err;
+    } finally {
+      setIsSavingRate(false);
+    }
+  };
+
+  const handleLoadSampleShift = async () => {
+    setBannerError(null);
+    if (user) {
+      setIsLoadingCloud(true);
+      try {
+        await seedSampleShiftInCloud(user.uid, payRate, shiftDate);
+      } catch (err) {
+        setBannerError(formatReadableError(err));
+      } finally {
+        setIsLoadingCloud(false);
+      }
+      return;
+    }
+
+    const samples: Array<{ taskId: string; distance: number; status: DeliveryStatus; notes: string }> = [
+      { taskId: 'DEL-101', distance: 4.2, status: 'completed', notes: 'Downtown Express Hub to Oak St' },
+      { taskId: 'DEL-102', distance: 7.8, status: 'completed', notes: 'Market Square grocery drop' },
+      { taskId: 'DEL-103', distance: 3.5, status: 'pending', notes: 'Harbor Pharmacy pickup en route' },
+      { taskId: 'DEL-104', distance: 6.1, status: 'cancelled', notes: 'Customer cancelled before pickup' },
+      { taskId: 'DEL-105', distance: 9.4, status: 'completed', notes: 'Northside Tech Park parcel' },
+    ];
+
+    const created = samples.map(
+      (s, i) =>
+        new DeliveryTask({
+          id: `local_sample_${Date.now()}_${i}`,
+          taskId: s.taskId,
+          distance: s.distance,
+          status: s.status,
+          shiftDate,
+          basePay: payRate.basePay,
+          perKmRate: payRate.perKmRate,
+          notes: s.notes,
+          ownerId: 'local_partner',
+          createdAtMs: Date.now() - i * 60000,
+        })
+    );
+    setLocalTasks((prev) => [...created, ...prev]);
+  };
+
+  const handleSyncLocalTasksToCloud = async () => {
+    if (!user || localTasks.length === 0) return;
+    setBannerError(null);
+    setIsLoadingCloud(true);
+    try {
+      for (const task of localTasks) {
+        const cloudCopy = new DeliveryTask({
+          id: `synced_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          taskId: task.taskId,
+          distance: task.distance,
+          status: task.status,
+          shiftDate: task.shiftDate,
+          basePay: task.basePay,
+          perKmRate: task.perKmRate,
+          notes: task.notes,
+          ownerId: user.uid,
+        });
+        await createTaskInCloud(user.uid, cloudCopy);
+      }
+      setLocalTasks([]);
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+    } finally {
+      setIsLoadingCloud(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (shiftTasks.length === 0) return;
+    const headers = ['Task ID', 'Shift Date', 'Distance (km)', 'Status', 'Base Pay', 'Distance Pay', 'Total Earnings', 'Notes'];
+    const rows = shiftTasks.map((t) => [
+      t.taskId,
+      t.shiftDate,
+      t.distance.toFixed(2),
+      t.status,
+      t.calculateBaseComponent().toFixed(2),
+      t.calculateDistanceComponent().toFixed(2),
+      t.calculateEarnings().toFixed(2),
+      `"${t.notes.replace(/"/g, '""')}"`,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `routeledger-${shiftDate}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div id="top" className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
+            RouteLedger
+          </a>
+
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
+          >
+            <a
+              href="#summary"
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Summary
+            </a>
+            <a
+              href="#log-task"
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Log Task
+            </a>
+            <a
+              href="#deliveries"
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Deliveries
+            </a>
+            <a
+              href="#pay-rates"
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Pay Rates
+            </a>
+          </nav>
+
+          <div className="flex items-center shrink-0">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="h-9 px-4 text-xs font-medium text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Sign out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="h-9 px-4 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Sign in with Google
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-6">
+        {/* Workspace Title & Shift Toolbar */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              Daily Earnings Ledger
+            </h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span>{user ? user.displayName || user.email : 'Local Session'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{user ? 'Cloud Sync Active' : 'Sign in to save to cloud'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Rate {formatMoney(payRate.basePay, payRate.currency)} +{' '}
+                {formatMoney(payRate.perKmRate, payRate.currency)}/km
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="relative flex items-center">
+              <Calendar className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="date"
+                value={shiftDate}
+                onChange={(e) => {
+                  if (e.target.value) setShiftDate(e.target.value);
+                }}
+                aria-label="Select shift date"
+                className="h-9 pl-9 pr-3 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </label>
+
+            {shiftTasks.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void handleLoadSampleShift()}
+                className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Load Sample Shift
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={shiftTasks.length === 0}
+              onClick={handleExportCsv}
+              className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Cloud / Validation Notice Banner */}
+        {bannerError && (
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center justify-between gap-4 text-xs text-red-700"
+          >
+            <span>{bannerError}</span>
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              className="font-medium underline cursor-pointer whitespace-nowrap"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Sync prompt if local tasks exist after signing in */}
+        {user && localTasks.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-700">
+              You recorded{' '}
+              <span className="font-mono font-semibold">{localTasks.length}</span> task(s)
+              before signing in. Save them to your cloud ledger?
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSyncLocalTasksToCloud()}
+                className="h-8 px-3 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Save to Cloud
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocalTasks([])}
+                className="h-8 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Daily Earnings Summary KPI Strip */}
+        <EarningsSummary
+          summary={summary}
+          currency={payRate.currency}
+          shiftDate={shiftDate}
+        />
+
+        {/* Operational Grid: Task Entry + Pay Rates on Left, Deliveries Table on Right */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-4 space-y-6">
+            <TaskEntryForm
+              payRate={payRate}
+              shiftDate={shiftDate}
+              suggestedTaskId={suggestedTaskId}
+              isSubmitting={isSubmittingTask}
+              onAddTask={handleAddTask}
+            />
+
+            <PayRatePanel
+              payRate={payRate}
+              isSaving={isSavingRate}
+              onSavePayRate={handleSavePayRate}
+            />
+          </div>
+
+          <div className="lg:col-span-8">
+            <TaskLedgerTable
+              tasks={shiftTasks}
+              currency={payRate.currency}
+              isLoading={isLoadingCloud}
+              busyTaskId={busyTaskId}
+              onTransitionStatus={handleTransitionStatus}
+              onUpdatePendingDetails={handleUpdatePendingDetails}
+              onDeleteTask={handleDeleteTask}
+              onLoadSampleShift={handleLoadSampleShift}
+            />
+          </div>
+        </div>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+          <span>RouteLedger · Delivery Partner Earnings & Cloud Ledger</span>
+          <span>Completed tasks only · Cancelled and pending tasks excluded</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

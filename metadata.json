@@ -1,0 +1,6 @@
+{
+  "name": "RouteLedger",
+  "description": "Delivery partner daily earnings calculator and cloud-synced delivery task ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
