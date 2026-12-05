@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { Calendar, Download, RotateCcw } from 'lucide-react';
-import { auth, googleProvider } from './lib/firebase';
+import { auth } from './lib/firebase';
 import {
   DailyEarningsSummary,
   DeliveryStatus,
@@ -21,6 +21,7 @@ import {
   transitionTaskStatusInCloud,
   updatePendingTaskInCloud,
 } from './services/deliveryService';
+import { AuthModal } from './components/AuthModal';
 import { EarningsSummary } from './components/EarningsSummary';
 import { TaskEntryForm } from './components/TaskEntryForm';
 import { PayRatePanel } from './components/PayRatePanel';
@@ -67,6 +68,7 @@ export default function App() {
   const [isSavingRate, setIsSavingRate] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -144,13 +146,9 @@ export default function App() {
     [shiftTasks]
   );
 
-  const handleSignIn = async () => {
+  const handleOpenSignIn = () => {
     setBannerError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setBannerError(formatReadableError(err));
-    }
+    setIsAuthModalOpen(true);
   };
 
   const handleSignOut = async () => {
@@ -165,6 +163,7 @@ export default function App() {
   const handleAddTask = async (input: {
     taskId: string;
     distance: number;
+    extraCost: number;
     status: DeliveryStatus;
     notes: string;
   }) => {
@@ -179,7 +178,9 @@ export default function App() {
         status: input.status,
         shiftDate,
         basePay: payRate.basePay,
+        baseDistanceKm: payRate.baseDistanceKm,
         perKmRate: payRate.perKmRate,
+        extraCost: input.extraCost,
         notes: input.notes,
         ownerId: user?.uid ?? 'local_partner',
       });
@@ -221,16 +222,19 @@ export default function App() {
   const handleUpdatePendingDetails = async (
     task: DeliveryTask,
     distance: number,
+    extraCost: number,
     notes: string
   ) => {
     setBannerError(null);
     setBusyTaskId(task.id);
     try {
       if (user) {
-        await updatePendingTaskInCloud(user.uid, task, distance, notes);
+        await updatePendingTaskInCloud(user.uid, task, distance, extraCost, notes);
       } else {
         setLocalTasks((prev) =>
-          prev.map((item) => (item.id === task.id ? item.withDetails(distance, notes) : item))
+          prev.map((item) =>
+            item.id === task.id ? item.withDetails(distance, extraCost, notes) : item
+          )
         );
       }
     } catch (err) {
@@ -286,12 +290,18 @@ export default function App() {
       return;
     }
 
-    const samples: Array<{ taskId: string; distance: number; status: DeliveryStatus; notes: string }> = [
-      { taskId: 'DEL-101', distance: 4.2, status: 'completed', notes: 'Downtown Express Hub to Oak St' },
-      { taskId: 'DEL-102', distance: 7.8, status: 'completed', notes: 'Market Square grocery drop' },
-      { taskId: 'DEL-103', distance: 3.5, status: 'pending', notes: 'Harbor Pharmacy pickup en route' },
-      { taskId: 'DEL-104', distance: 6.1, status: 'cancelled', notes: 'Customer cancelled before pickup' },
-      { taskId: 'DEL-105', distance: 9.4, status: 'completed', notes: 'Northside Tech Park parcel' },
+    const samples: Array<{
+      taskId: string;
+      distance: number;
+      extraCost: number;
+      status: DeliveryStatus;
+      notes: string;
+    }> = [
+      { taskId: 'DEL-101', distance: 2.4, extraCost: 0, status: 'completed', notes: 'Within base 3 km · Indiranagar drop' },
+      { taskId: 'DEL-102', distance: 7.8, extraCost: 20, status: 'completed', notes: 'Koramangala grocery + ₹20 waiting fee' },
+      { taskId: 'DEL-103', distance: 4.5, extraCost: 15, status: 'pending', notes: 'HSR Pharmacy pickup en route' },
+      { taskId: 'DEL-104', distance: 6.1, extraCost: 0, status: 'cancelled', notes: 'Customer cancelled before pickup' },
+      { taskId: 'DEL-105', distance: 9.4, extraCost: 30, status: 'completed', notes: 'Whitefield Tech Park + ₹30 toll/surge' },
     ];
 
     const created = samples.map(
@@ -303,7 +313,9 @@ export default function App() {
           status: s.status,
           shiftDate,
           basePay: payRate.basePay,
+          baseDistanceKm: payRate.baseDistanceKm,
           perKmRate: payRate.perKmRate,
+          extraCost: s.extraCost,
           notes: s.notes,
           ownerId: 'local_partner',
           createdAtMs: Date.now() - i * 60000,
@@ -325,7 +337,9 @@ export default function App() {
           status: task.status,
           shiftDate: task.shiftDate,
           basePay: task.basePay,
+          baseDistanceKm: task.baseDistanceKm,
           perKmRate: task.perKmRate,
+          extraCost: task.extraCost,
           notes: task.notes,
           ownerId: user.uid,
         });
@@ -341,7 +355,17 @@ export default function App() {
 
   const handleExportCsv = () => {
     if (shiftTasks.length === 0) return;
-    const headers = ['Task ID', 'Shift Date', 'Distance (km)', 'Status', 'Base Pay (INR)', 'Distance Pay (INR)', 'Total Earnings (INR)', 'Notes'];
+    const headers = [
+      'Task ID',
+      'Shift Date',
+      'Distance (km)',
+      'Status',
+      'Base Pay (INR)',
+      'Extra Distance Pay (INR)',
+      'Extra Cost (INR)',
+      'Total Earnings (INR)',
+      'Notes',
+    ];
     const rows = shiftTasks.map((t) => [
       t.taskId,
       t.shiftDate,
@@ -349,6 +373,7 @@ export default function App() {
       t.status,
       t.calculateBaseComponent().toFixed(2),
       t.calculateDistanceComponent().toFixed(2),
+      t.calculateExtraCostComponent().toFixed(2),
       t.calculateEarnings().toFixed(2),
       `"${t.notes.replace(/"/g, '""')}"`,
     ]);
@@ -365,7 +390,7 @@ export default function App() {
   return (
     <div id="top" className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
+      <header className="bg-white border-t-4 border-t-[#ffff1a] border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
@@ -380,25 +405,25 @@ export default function App() {
           >
             <a
               href="#summary"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-blue-700 hover:underline decoration-blue-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Summary
             </a>
             <a
               href="#log-task"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-blue-700 hover:underline decoration-blue-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Log Task
             </a>
             <a
               href="#deliveries"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-emerald-700 hover:underline decoration-emerald-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Deliveries
             </a>
             <a
               href="#pay-rates"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-indigo-700 hover:underline decoration-indigo-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Pay Rates
             </a>
@@ -416,10 +441,10 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => void handleSignIn()}
-                className="h-9 px-4 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                onClick={handleOpenSignIn}
+                className="h-9 px-4 text-xs font-semibold text-slate-950 bg-[#ffff1a] border border-slate-900/20 rounded-lg hover:bg-[#eded00] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                Sign in with Google
+                Sign in
               </button>
             )}
           </div>
@@ -434,13 +459,14 @@ export default function App() {
               Daily Earnings Ledger
             </h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>{user ? user.displayName || user.email : 'Local Session'}</span>
+              <span>{user ? user.displayName || user.email || user.phoneNumber : 'Local Session'}</span>
               <span aria-hidden="true">·</span>
-              <span>{user ? 'Cloud Sync Active' : 'Sign in to save to cloud'}</span>
+              <span>{user ? 'Cloud Sync Active' : 'Sign in with Gmail or number to save to cloud'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
-                Rate {formatMoney(payRate.basePay, payRate.currency)} +{' '}
-                {formatMoney(payRate.perKmRate, payRate.currency)}/km
+                Rate {formatMoney(payRate.basePay, payRate.currency)} (up to{' '}
+                {payRate.baseDistanceKm.toFixed(1)} km) +{' '}
+                {formatMoney(payRate.perKmRate, payRate.currency)}/extra km
               </span>
             </div>
           </div>
@@ -474,7 +500,7 @@ export default function App() {
               type="button"
               disabled={shiftTasks.length === 0}
               onClick={handleExportCsv}
-              className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV
@@ -511,7 +537,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleSyncLocalTasksToCloud()}
-                className="h-8 px-3 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                className="h-8 px-3 text-xs font-semibold text-slate-950 bg-[#ffff1a] border border-slate-900/20 rounded-lg hover:bg-[#eded00] transition-colors cursor-pointer whitespace-nowrap"
               >
                 Save to Cloud
               </button>
@@ -572,6 +598,11 @@ export default function App() {
           <span>Completed tasks only · Cancelled and pending tasks excluded</span>
         </div>
       </footer>
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+      />
     </div>
   );
 }

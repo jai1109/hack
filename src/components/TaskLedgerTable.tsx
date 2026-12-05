@@ -23,7 +23,12 @@ interface TaskLedgerTableProps {
   isLoading: boolean;
   busyTaskId: string | null;
   onTransitionStatus: (task: DeliveryTask, nextStatus: 'completed' | 'cancelled') => Promise<void>;
-  onUpdatePendingDetails: (task: DeliveryTask, distance: number, notes: string) => Promise<void>;
+  onUpdatePendingDetails: (
+    task: DeliveryTask,
+    distance: number,
+    extraCost: number,
+    notes: string
+  ) => Promise<void>;
   onDeleteTask: (task: DeliveryTask) => Promise<void>;
   onLoadSampleShift: () => Promise<void>;
 }
@@ -44,6 +49,7 @@ export function TaskLedgerTable({
   const [searchQuery, setSearchQuery] = useState('');
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [editDistance, setEditDistance] = useState('');
+  const [editExtraCost, setEditExtraCost] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -75,6 +81,7 @@ export function TaskLedgerTable({
   const startEditing = (task: DeliveryTask) => {
     setEditingDocId(task.id);
     setEditDistance(String(task.distance));
+    setEditExtraCost(String(task.extraCost));
     setEditNotes(task.notes);
     setEditError(null);
   };
@@ -85,13 +92,26 @@ export function TaskLedgerTable({
   };
 
   const saveEditing = async (task: DeliveryTask) => {
-    const parsed = Number(editDistance);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > TASK_CONSTRAINTS.MAX_DISTANCE_KM) {
+    const parsedDistance = Number(editDistance);
+    if (
+      !Number.isFinite(parsedDistance) ||
+      parsedDistance <= 0 ||
+      parsedDistance > TASK_CONSTRAINTS.MAX_DISTANCE_KM
+    ) {
       setEditError(`Distance must be 0.1–${TASK_CONSTRAINTS.MAX_DISTANCE_KM} km.`);
       return;
     }
+    const parsedExtraCost = editExtraCost.trim() === '' ? 0 : Number(editExtraCost);
+    if (
+      !Number.isFinite(parsedExtraCost) ||
+      parsedExtraCost < 0 ||
+      parsedExtraCost > TASK_CONSTRAINTS.MAX_EXTRA_COST
+    ) {
+      setEditError(`Extra cost must be ₹0–₹${TASK_CONSTRAINTS.MAX_EXTRA_COST}.`);
+      return;
+    }
     setEditError(null);
-    await onUpdatePendingDetails(task, parsed, editNotes.trim());
+    await onUpdatePendingDetails(task, parsedDistance, parsedExtraCost, editNotes.trim());
     setEditingDocId(null);
   };
 
@@ -106,7 +126,7 @@ export function TaskLedgerTable({
     <section
       id="deliveries"
       aria-labelledby="ledger-heading"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      className="bg-white border border-slate-200 border-t-[3px] border-t-emerald-600 rounded-xl overflow-hidden"
     >
       {/* Header & Filter Bar */}
       <div className="p-6 border-b border-slate-200 flex flex-col gap-4">
@@ -137,19 +157,31 @@ export function TaskLedgerTable({
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit max-w-full overflow-x-auto">
           {filterTabs.map((tab) => {
             const active = statusFilter === tab.id;
+            const activeTabStyle =
+              tab.id === 'completed'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : tab.id === 'pending'
+                  ? 'bg-orange-700 text-white shadow-xs'
+                  : tab.id === 'cancelled'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'bg-blue-600 text-white shadow-xs';
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  active ? activeTabStyle : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <span>{tab.label}</span>
-                <span className="font-mono tabular-nums text-slate-400">{tab.count}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    active ? 'text-white/85' : 'text-slate-400'
+                  }`}
+                >
+                  {tab.count}
+                </span>
               </button>
             );
           })}
@@ -184,7 +216,7 @@ export function TaskLedgerTable({
               <button
                 type="button"
                 onClick={() => void onLoadSampleShift()}
-                className="h-9 px-4 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                className="h-9 px-4 text-xs font-semibold text-slate-950 bg-[#ffff1a] border border-slate-900/20 rounded-lg hover:bg-[#eded00] transition-colors cursor-pointer whitespace-nowrap"
               >
                 Load Sample Shift
               </button>
@@ -255,17 +287,38 @@ export function TaskLedgerTable({
 
                     <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {isEditing ? (
-                        <input
-                          type="number"
-                          min="0.1"
-                          max={TASK_CONSTRAINTS.MAX_DISTANCE_KM}
-                          step="0.1"
-                          value={editDistance}
-                          onChange={(e) => setEditDistance(e.target.value)}
-                          className="w-20 h-8 px-2 text-xs text-right font-mono tabular-nums text-slate-900 bg-white border border-slate-300 rounded-md"
-                        />
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="0.1"
+                            max={TASK_CONSTRAINTS.MAX_DISTANCE_KM}
+                            step="0.1"
+                            aria-label="Edit distance km"
+                            value={editDistance}
+                            onChange={(e) => setEditDistance(e.target.value)}
+                            className="w-16 h-8 px-2 text-xs text-right font-mono tabular-nums text-slate-900 bg-white border border-slate-300 rounded-md"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max={TASK_CONSTRAINTS.MAX_EXTRA_COST}
+                            step="1"
+                            aria-label="Edit extra cost INR"
+                            title="Extra cost (₹)"
+                            value={editExtraCost}
+                            onChange={(e) => setEditExtraCost(e.target.value)}
+                            className="w-16 h-8 px-2 text-xs text-right font-mono tabular-nums text-slate-900 bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
                       ) : (
-                        <span>{task.distance.toFixed(1)} km</span>
+                        <div>
+                          <span>{task.distance.toFixed(1)} km</span>
+                          {task.extraCost > 0 && (
+                            <div className="text-[11px] text-slate-400">
+                              +{formatMoney(task.extraCost, currency)} extra
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
 
@@ -299,7 +352,11 @@ export function TaskLedgerTable({
                           ? `${formatMoney(task.calculateBaseComponent(), currency)} + ${formatMoney(
                               task.calculateDistanceComponent(),
                               currency
-                            )}`
+                            )}${
+                              task.calculateExtraCostComponent() > 0
+                                ? ` + ${formatMoney(task.calculateExtraCostComponent(), currency)}`
+                                : ''
+                            }`
                           : 'Excluded'}
                       </div>
                     </td>
@@ -313,7 +370,7 @@ export function TaskLedgerTable({
                               disabled={isBusy}
                               onClick={() => void onTransitionStatus(task, 'completed')}
                               title="Mark as completed"
-                              className="h-8 px-2.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              className="h-8 px-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                               Complete
                             </button>
@@ -322,7 +379,7 @@ export function TaskLedgerTable({
                               disabled={isBusy}
                               onClick={() => void onTransitionStatus(task, 'cancelled')}
                               title="Cancel task"
-                              className="h-8 px-2.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              className="h-8 px-2.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                               Cancel
                             </button>

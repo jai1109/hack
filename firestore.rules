@@ -12,7 +12,10 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.firebase.sign_in_provider == 'phone' && request.auth.token.phone_number is string)
+      );
     }
 
     function isValidId(id) {
@@ -47,8 +50,8 @@ service cloud.firestore {
     }
 
     function isValidPaySettings(data, userId) {
-      return data.keys().hasAll(['ownerId', 'basePay', 'perKmRate', 'currency', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'basePay', 'perKmRate', 'currency', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'basePay', 'baseDistanceKm', 'perKmRate', 'currency', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'basePay', 'baseDistanceKm', 'perKmRate', 'currency', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == userId
@@ -56,6 +59,9 @@ service cloud.firestore {
         && (data.basePay is int || data.basePay is float)
         && data.basePay >= 0
         && data.basePay <= 1000
+        && (data.baseDistanceKm is int || data.baseDistanceKm is float)
+        && data.baseDistanceKm >= 0
+        && data.baseDistanceKm <= 100
         && (data.perKmRate is int || data.perKmRate is float)
         && data.perKmRate >= 0
         && data.perKmRate <= 100
@@ -69,11 +75,11 @@ service cloud.firestore {
     function isValidDeliveryTask(data, userId) {
       return data.keys().hasAll([
         'ownerId', 'taskId', 'distance', 'status', 'shiftDate',
-        'basePay', 'perKmRate', 'earnings', 'notes', 'createdAt', 'updatedAt'
+        'basePay', 'baseDistanceKm', 'perKmRate', 'extraCost', 'earnings', 'notes', 'createdAt', 'updatedAt'
       ])
         && data.keys().hasOnly([
         'ownerId', 'taskId', 'distance', 'status', 'shiftDate',
-        'basePay', 'perKmRate', 'earnings', 'notes', 'createdAt', 'updatedAt'
+        'basePay', 'baseDistanceKm', 'perKmRate', 'extraCost', 'earnings', 'notes', 'createdAt', 'updatedAt'
       ])
         && data.ownerId is string
         && isValidId(data.ownerId)
@@ -95,14 +101,33 @@ service cloud.firestore {
         && (data.basePay is int || data.basePay is float)
         && data.basePay >= 0
         && data.basePay <= 1000
+        && (data.baseDistanceKm is int || data.baseDistanceKm is float)
+        && data.baseDistanceKm >= 0
+        && data.baseDistanceKm <= 100
         && (data.perKmRate is int || data.perKmRate is float)
         && data.perKmRate >= 0
         && data.perKmRate <= 100
+        && (data.extraCost is int || data.extraCost is float)
+        && data.extraCost >= 0
+        && data.extraCost <= 10000
         && (data.earnings is int || data.earnings is float)
         && data.earnings >= 0
         && data.earnings <= 60000
-        && ((data.status == 'completed' && data.earnings >= data.basePay && data.earnings <= data.basePay + (data.distance * data.perKmRate) + 0.05)
-            || (data.status != 'completed' && data.earnings == 0))
+        && (
+          (data.status != 'completed' && data.earnings == 0)
+          || (
+            data.status == 'completed'
+            && data.distance <= data.baseDistanceKm
+            && data.earnings >= data.basePay + data.extraCost - 0.01
+            && data.earnings <= data.basePay + data.extraCost + 0.05
+          )
+          || (
+            data.status == 'completed'
+            && data.distance > data.baseDistanceKm
+            && data.earnings >= data.basePay + data.extraCost - 0.01
+            && data.earnings <= data.basePay + ((data.distance - data.baseDistanceKm) * data.perKmRate) + data.extraCost + 0.05
+          )
+        )
         && data.notes is string
         && data.notes.size() <= 120
         && data.createdAt is timestamp
@@ -150,7 +175,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['basePay', 'perKmRate', 'currency', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['basePay', 'baseDistanceKm', 'perKmRate', 'currency', 'updatedAt']);
         allow delete: if false;
       }
 
@@ -179,7 +204,7 @@ service cloud.firestore {
           && existing().status == 'pending'
           && (
             (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'earnings', 'updatedAt']) && incoming().status in ['completed', 'cancelled'])
-            || (incoming().diff(existing()).affectedKeys().hasOnly(['distance', 'notes', 'basePay', 'perKmRate', 'earnings', 'updatedAt']))
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['distance', 'notes', 'basePay', 'baseDistanceKm', 'perKmRate', 'extraCost', 'earnings', 'updatedAt']))
           );
         allow delete: if isOwner(userId)
           && isValidId(userId)

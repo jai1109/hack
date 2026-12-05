@@ -23,7 +23,8 @@ import {
 } from '../models/DeliveryTask';
 
 export const DEFAULT_PAY_RATE: PayRateConfig = {
-  basePay: 45,
+  basePay: 50,
+  baseDistanceKm: 3,
   perKmRate: 12,
   currency: 'INR',
 };
@@ -38,7 +39,8 @@ function toMillis(value: unknown): number {
 export async function ensureUserProfile(user: User): Promise<void> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
-  const displayName = (user.displayName || user.email?.split('@')[0] || 'Delivery Partner')
+  const phoneFallback = user.phoneNumber ? `Partner ${user.phoneNumber.slice(-4)}` : 'Delivery Partner';
+  const displayName = (user.displayName || user.email?.split('@')[0] || phoneFallback)
     .trim()
     .slice(0, 80);
 
@@ -70,6 +72,10 @@ export async function fetchPayRateSettings(uid: string): Promise<PayRateConfig> 
     }
     return {
       basePay: typeof data.basePay === 'number' ? data.basePay : DEFAULT_PAY_RATE.basePay,
+      baseDistanceKm:
+        typeof data.baseDistanceKm === 'number'
+          ? data.baseDistanceKm
+          : DEFAULT_PAY_RATE.baseDistanceKm,
       perKmRate: typeof data.perKmRate === 'number' ? data.perKmRate : DEFAULT_PAY_RATE.perKmRate,
       currency: 'INR',
     };
@@ -84,6 +90,9 @@ export async function savePayRateSettings(uid: string, config: PayRateConfig): P
   const sanitizedBase = Number(
     Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_BASE_PAY, config.basePay)).toFixed(2)
   );
+  const sanitizedBaseDist = Number(
+    Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_BASE_DISTANCE_KM, config.baseDistanceKm)).toFixed(2)
+  );
   const sanitizedPerKm = Number(
     Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_PER_KM_RATE, config.perKmRate)).toFixed(2)
   );
@@ -94,6 +103,7 @@ export async function savePayRateSettings(uid: string, config: PayRateConfig): P
       await setDoc(ref, {
         ownerId: uid,
         basePay: sanitizedBase,
+        baseDistanceKm: sanitizedBaseDist,
         perKmRate: sanitizedPerKm,
         currency: 'INR',
         createdAt: serverTimestamp(),
@@ -102,6 +112,7 @@ export async function savePayRateSettings(uid: string, config: PayRateConfig): P
     } else {
       await updateDoc(ref, {
         basePay: sanitizedBase,
+        baseDistanceKm: sanitizedBaseDist,
         perKmRate: sanitizedPerKm,
         currency: 'INR',
         updatedAt: serverTimestamp(),
@@ -135,7 +146,10 @@ export function subscribeUserTasks(
               status: (data.status as DeliveryStatus) ?? 'pending',
               shiftDate: String(data.shiftDate ?? DeliveryTask.getTodayIsoDate()),
               basePay: Number(data.basePay ?? DEFAULT_PAY_RATE.basePay),
+              baseDistanceKm:
+                typeof data.baseDistanceKm === 'number' ? data.baseDistanceKm : 0,
               perKmRate: Number(data.perKmRate ?? DEFAULT_PAY_RATE.perKmRate),
+              extraCost: typeof data.extraCost === 'number' ? data.extraCost : 0,
               notes: typeof data.notes === 'string' ? data.notes : '',
               ownerId: String(data.ownerId ?? uid),
               createdAtMs: toMillis(data.createdAt),
@@ -170,7 +184,9 @@ export async function createTaskInCloud(uid: string, task: DeliveryTask): Promis
       status: task.status,
       shiftDate: task.shiftDate,
       basePay: task.basePay,
+      baseDistanceKm: task.baseDistanceKm,
       perKmRate: task.perKmRate,
+      extraCost: task.extraCost,
       earnings: task.calculateEarnings(),
       notes: task.notes,
       createdAt: serverTimestamp(),
@@ -204,17 +220,20 @@ export async function updatePendingTaskInCloud(
   uid: string,
   task: DeliveryTask,
   distance: number,
+  extraCost: number,
   notes: string
 ): Promise<void> {
   const docRef = doc(db, 'users', uid, 'tasks', task.id);
   const path = `users/${uid}/tasks/${task.id}`;
-  const updated = task.withDetails(distance, notes);
+  const updated = task.withDetails(distance, extraCost, notes);
   try {
     await updateDoc(docRef, {
       distance: updated.distance,
       notes: updated.notes,
       basePay: updated.basePay,
+      baseDistanceKm: updated.baseDistanceKm,
       perKmRate: updated.perKmRate,
+      extraCost: updated.extraCost,
       earnings: updated.calculateEarnings(),
       updatedAt: serverTimestamp(),
     });
@@ -239,12 +258,18 @@ export async function seedSampleShiftInCloud(
   shiftDate: string
 ): Promise<void> {
   const path = `users/${uid}/tasks`;
-  const samples: Array<{ taskId: string; distance: number; status: DeliveryStatus; notes: string }> = [
-    { taskId: 'DEL-101', distance: 4.2, status: 'completed', notes: 'Downtown Express Hub to Oak St' },
-    { taskId: 'DEL-102', distance: 7.8, status: 'completed', notes: 'Market Square grocery drop' },
-    { taskId: 'DEL-103', distance: 3.5, status: 'pending', notes: 'Harbor Pharmacy pickup en route' },
-    { taskId: 'DEL-104', distance: 6.1, status: 'cancelled', notes: 'Customer cancelled before pickup' },
-    { taskId: 'DEL-105', distance: 9.4, status: 'completed', notes: 'Northside Tech Park parcel' },
+  const samples: Array<{
+    taskId: string;
+    distance: number;
+    extraCost: number;
+    status: DeliveryStatus;
+    notes: string;
+  }> = [
+    { taskId: 'DEL-101', distance: 2.4, extraCost: 0, status: 'completed', notes: 'Within base 3 km · Indiranagar drop' },
+    { taskId: 'DEL-102', distance: 7.8, extraCost: 20, status: 'completed', notes: 'Koramangala grocery + ₹20 waiting fee' },
+    { taskId: 'DEL-103', distance: 4.5, extraCost: 15, status: 'pending', notes: 'HSR Pharmacy pickup en route' },
+    { taskId: 'DEL-104', distance: 6.1, extraCost: 0, status: 'cancelled', notes: 'Customer cancelled before pickup' },
+    { taskId: 'DEL-105', distance: 9.4, extraCost: 30, status: 'completed', notes: 'Whitefield Tech Park + ₹30 toll/surge' },
   ];
 
   try {
@@ -258,7 +283,9 @@ export async function seedSampleShiftInCloud(
         status: sample.status,
         shiftDate,
         basePay: payRate.basePay,
+        baseDistanceKm: payRate.baseDistanceKm,
         perKmRate: payRate.perKmRate,
+        extraCost: sample.extraCost,
         notes: sample.notes,
         ownerId: uid,
       });
@@ -270,7 +297,9 @@ export async function seedSampleShiftInCloud(
         status: task.status,
         shiftDate: task.shiftDate,
         basePay: task.basePay,
+        baseDistanceKm: task.baseDistanceKm,
         perKmRate: task.perKmRate,
+        extraCost: task.extraCost,
         earnings: task.calculateEarnings(),
         notes: task.notes,
         createdAt: serverTimestamp(),

@@ -4,6 +4,7 @@ export type CurrencyCode = 'INR';
 
 export interface PayRateConfig {
   basePay: number;
+  baseDistanceKm: number;
   perKmRate: number;
   currency: CurrencyCode;
 }
@@ -15,7 +16,9 @@ export interface DeliveryTaskProps {
   status: DeliveryStatus;
   shiftDate: string;
   basePay: number;
+  baseDistanceKm?: number;
   perKmRate: number;
+  extraCost?: number;
   notes?: string;
   ownerId: string;
   createdAtMs?: number;
@@ -30,6 +33,7 @@ export interface DailyEarningsSummary {
   totalDistanceCompleted: number;
   totalBaseEarnings: number;
   totalDistanceEarnings: number;
+  totalExtraCost: number;
   totalEarnings: number;
   averagePerCompleted: number;
 }
@@ -41,15 +45,20 @@ export const TASK_CONSTRAINTS = {
   TASK_ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   MIN_DISTANCE_KM: 0.1,
   MAX_DISTANCE_KM: 500,
+  MAX_BASE_DISTANCE_KM: 100,
   MAX_NOTES_LENGTH: 120,
   SHIFT_DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   MAX_BASE_PAY: 1000,
   MAX_PER_KM_RATE: 100,
+  MAX_EXTRA_COST: 10000,
   MAX_EARNINGS: 60000,
 } as const;
 
-export const CURRENCY_META: Record<CurrencyCode, { symbol: string; defaultBase: number; defaultPerKm: number }> = {
-  INR: { symbol: '₹', defaultBase: 45, defaultPerKm: 12 },
+export const CURRENCY_META: Record<
+  CurrencyCode,
+  { symbol: string; defaultBase: number; defaultBaseDistanceKm: number; defaultPerKm: number }
+> = {
+  INR: { symbol: '₹', defaultBase: 50, defaultBaseDistanceKm: 3, defaultPerKm: 12 },
 };
 
 export function formatMoney(amount: number, currency: CurrencyCode = 'INR'): string {
@@ -67,7 +76,9 @@ export class DeliveryTask {
   public readonly status: DeliveryStatus;
   public readonly shiftDate: string;
   public readonly basePay: number;
+  public readonly baseDistanceKm: number;
   public readonly perKmRate: number;
+  public readonly extraCost: number;
   public readonly notes: string;
   public readonly ownerId: string;
   public readonly createdAtMs: number;
@@ -91,13 +102,22 @@ export class DeliveryTask {
       throw new Error('Shift date must follow YYYY-MM-DD format.');
     }
 
+    const rawBaseDistance = props.baseDistanceKm ?? CURRENCY_META.INR.defaultBaseDistanceKm;
+    const rawExtraCost = props.extraCost ?? 0;
+
     this.id = props.id;
     this.taskId = cleanTaskId;
     this.distance = Number(props.distance.toFixed(2));
     this.status = props.status;
     this.shiftDate = props.shiftDate;
     this.basePay = Number(Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_BASE_PAY, props.basePay)).toFixed(2));
+    this.baseDistanceKm = Number(
+      Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_BASE_DISTANCE_KM, rawBaseDistance)).toFixed(2)
+    );
     this.perKmRate = Number(Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_PER_KM_RATE, props.perKmRate)).toFixed(2));
+    this.extraCost = Number(
+      Math.max(0, Math.min(TASK_CONSTRAINTS.MAX_EXTRA_COST, Number.isFinite(rawExtraCost) ? rawExtraCost : 0)).toFixed(2)
+    );
     this.notes = (props.notes ?? '').trim().slice(0, TASK_CONSTRAINTS.MAX_NOTES_LENGTH);
     this.ownerId = props.ownerId;
     this.createdAtMs = props.createdAtMs ?? Date.now();
@@ -111,6 +131,10 @@ export class DeliveryTask {
     return this.status === 'completed';
   }
 
+  public getExtraDistanceKm(): number {
+    return Number(Math.max(0, this.distance - this.baseDistanceKm).toFixed(2));
+  }
+
   public calculateBaseComponent(): number {
     if (!this.isEligibleForEarnings()) {
       return 0;
@@ -122,14 +146,21 @@ export class DeliveryTask {
     if (!this.isEligibleForEarnings()) {
       return 0;
     }
-    return Number((this.distance * this.perKmRate).toFixed(2));
+    return Number((this.getExtraDistanceKm() * this.perKmRate).toFixed(2));
+  }
+
+  public calculateExtraCostComponent(): number {
+    if (!this.isEligibleForEarnings()) {
+      return 0;
+    }
+    return Number(this.extraCost.toFixed(2));
   }
 
   public calculateEarnings(): number {
     if (!this.isEligibleForEarnings()) {
       return 0;
     }
-    const raw = this.basePay + this.distance * this.perKmRate;
+    const raw = this.basePay + this.getExtraDistanceKm() * this.perKmRate + this.extraCost;
     return Number(Math.min(TASK_CONSTRAINTS.MAX_EARNINGS, raw).toFixed(2));
   }
 
@@ -141,7 +172,9 @@ export class DeliveryTask {
       status: nextStatus,
       shiftDate: this.shiftDate,
       basePay: this.basePay,
+      baseDistanceKm: this.baseDistanceKm,
       perKmRate: this.perKmRate,
+      extraCost: this.extraCost,
       notes: this.notes,
       ownerId: this.ownerId,
       createdAtMs: this.createdAtMs,
@@ -149,7 +182,7 @@ export class DeliveryTask {
     });
   }
 
-  public withDetails(distance: number, notes: string): DeliveryTask {
+  public withDetails(distance: number, extraCost: number, notes: string): DeliveryTask {
     return new DeliveryTask({
       id: this.id,
       taskId: this.taskId,
@@ -157,7 +190,9 @@ export class DeliveryTask {
       status: this.status,
       shiftDate: this.shiftDate,
       basePay: this.basePay,
+      baseDistanceKm: this.baseDistanceKm,
       perKmRate: this.perKmRate,
+      extraCost,
       notes,
       ownerId: this.ownerId,
       createdAtMs: this.createdAtMs,
@@ -172,6 +207,7 @@ export class DeliveryTask {
     let totalDistanceCompleted = 0;
     let totalBaseEarnings = 0;
     let totalDistanceEarnings = 0;
+    let totalExtraCost = 0;
     let totalEarnings = 0;
 
     for (const task of tasks) {
@@ -180,6 +216,7 @@ export class DeliveryTask {
         totalDistanceCompleted += task.distance;
         totalBaseEarnings += task.calculateBaseComponent();
         totalDistanceEarnings += task.calculateDistanceComponent();
+        totalExtraCost += task.calculateExtraCostComponent();
         totalEarnings += task.calculateEarnings();
       } else if (task.status === 'pending') {
         pendingCount += 1;
@@ -197,6 +234,7 @@ export class DeliveryTask {
       totalDistanceCompleted: Number(totalDistanceCompleted.toFixed(2)),
       totalBaseEarnings: Number(totalBaseEarnings.toFixed(2)),
       totalDistanceEarnings: Number(totalDistanceEarnings.toFixed(2)),
+      totalExtraCost: Number(totalExtraCost.toFixed(2)),
       totalEarnings: roundedTotal,
       averagePerCompleted: completedCount > 0 ? Number((roundedTotal / completedCount).toFixed(2)) : 0,
     };
@@ -210,7 +248,12 @@ export class DeliveryTask {
     return `${year}-${month}-${day}`;
   }
 
-  public static validateInput(taskId: string, distanceRaw: string, notes: string): string | null {
+  public static validateInput(
+    taskId: string,
+    distanceRaw: string,
+    extraCostRaw: string,
+    notes: string
+  ): string | null {
     const cleanId = taskId.trim();
     if (!cleanId) {
       return 'Enter a Task ID (for example, DEL-104).';
@@ -228,6 +271,10 @@ export class DeliveryTask {
     }
     if (distance > TASK_CONSTRAINTS.MAX_DISTANCE_KM) {
       return `Distance cannot exceed ${TASK_CONSTRAINTS.MAX_DISTANCE_KM} km per task.`;
+    }
+    const extraCost = extraCostRaw.trim() === '' ? 0 : Number(extraCostRaw);
+    if (!Number.isFinite(extraCost) || extraCost < 0 || extraCost > TASK_CONSTRAINTS.MAX_EXTRA_COST) {
+      return `Extra cost must be between ₹0 and ₹${TASK_CONSTRAINTS.MAX_EXTRA_COST}.`;
     }
     if (notes.trim().length > TASK_CONSTRAINTS.MAX_NOTES_LENGTH) {
       return `Notes must be ${TASK_CONSTRAINTS.MAX_NOTES_LENGTH} characters or fewer.`;

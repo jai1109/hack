@@ -45,11 +45,15 @@
         },
         "basePay": {
           "type": "number",
-          "description": "Fixed base payout per completed delivery."
+          "description": "Fixed base payout covering up to baseDistanceKm."
+        },
+        "baseDistanceKm": {
+          "type": "number",
+          "description": "Distance in km covered by the fixed base price."
         },
         "perKmRate": {
           "type": "number",
-          "description": "Distance payout rate per kilometer."
+          "description": "Distance payout rate per extra kilometer beyond baseDistanceKm."
         },
         "currency": {
           "type": "string",
@@ -69,7 +73,7 @@
           "description": "Server update timestamp."
         }
       },
-      "required": ["ownerId", "basePay", "perKmRate", "currency", "createdAt", "updatedAt"]
+      "required": ["ownerId", "basePay", "baseDistanceKm", "perKmRate", "currency", "createdAt", "updatedAt"]
     },
     "DeliveryTask": {
       "title": "DeliveryTask",
@@ -110,9 +114,17 @@
           "type": "number",
           "description": "Fixed base pay applied to this task."
         },
+        "baseDistanceKm": {
+          "type": "number",
+          "description": "Distance in km covered by the fixed base price."
+        },
         "perKmRate": {
           "type": "number",
-          "description": "Per-km rate applied to this task."
+          "description": "Per-km rate applied to extra distance beyond baseDistanceKm."
+        },
+        "extraCost": {
+          "type": "number",
+          "description": "Additional task cost or allowance (waiting, toll, surge, handling)."
         },
         "earnings": {
           "type": "number",
@@ -141,7 +153,9 @@
         "status",
         "shiftDate",
         "basePay",
+        "baseDistanceKm",
         "perKmRate",
+        "extraCost",
         "earnings",
         "notes",
         "createdAt",
