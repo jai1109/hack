@@ -28,7 +28,7 @@ export function SampleGmailsPanel({
       <div className="p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 id="sample-partners-heading" className="text-lg font-semibold text-slate-900">
-            Sample Gmail Partner Records
+            Other Riders Record
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             {isSignedIn

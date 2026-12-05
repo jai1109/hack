@@ -32,6 +32,7 @@ import { TaskEntryForm } from './components/TaskEntryForm';
 import { PayRatePanel } from './components/PayRatePanel';
 import { SampleGmailsPanel } from './components/SampleGmailsPanel';
 import { TaskLedgerTable } from './components/TaskLedgerTable';
+import { BrandLogo } from './components/BrandLogo';
 
 function formatReadableError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -459,9 +460,10 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="group inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            RouteLedger
+            <BrandLogo size={34} />
+            <span>RouteLedger</span>
           </a>
 
           <nav
