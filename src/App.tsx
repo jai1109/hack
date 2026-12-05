@@ -712,6 +712,7 @@ export default function App() {
 
             <RecentOrdersPanel
               payRate={payRate}
+              existingTaskIds={shiftTasks.map((t) => t.taskId)}
               isSubmitting={isSubmittingTask}
               onLogOrderToLedger={handleAddTask}
             />

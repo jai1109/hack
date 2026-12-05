@@ -18,6 +18,7 @@ export interface RecentOrderItem {
 
 interface RecentOrdersPanelProps {
   payRate: PayRateConfig;
+  existingTaskIds: string[];
   isSubmitting: boolean;
   onLogOrderToLedger: (input: {
     taskId: string;
@@ -147,13 +148,15 @@ function pickRandomOrders(count = 6): RecentOrderItem[] {
 
 export function RecentOrdersPanel({
   payRate,
+  existingTaskIds,
   isSubmitting,
   onLogOrderToLedger,
 }: RecentOrdersPanelProps) {
   const [orders, setOrders] = useState<RecentOrderItem[]>(() => pickRandomOrders(6));
   const [categoryFilter, setCategoryFilter] = useState<'all' | OrderCategory>('all');
-  const [loggedIds, setLoggedIds] = useState<Record<string, boolean>>({});
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+
+  const existingTaskSet = useMemo(() => new Set(existingTaskIds), [existingTaskIds]);
 
   const filteredOrders = useMemo(() => {
     if (categoryFilter === 'all') return orders;
@@ -167,7 +170,6 @@ export function RecentOrdersPanel({
 
   const handleShuffle = () => {
     setOrders(pickRandomOrders(6));
-    setLoggedIds({});
   };
 
   const handleLogOrder = async (order: RecentOrderItem) => {
@@ -178,10 +180,9 @@ export function RecentOrdersPanel({
         taskId: order.orderCode,
         distance: order.distanceKm,
         extraCost: order.extraCost,
-        status: 'completed',
+        status: 'pending',
         notes: `${categoryLabel} · ${order.title} -> ${order.dropZone}`.slice(0, 120),
       });
-      setLoggedIds((prev) => ({ ...prev, [order.id]: true }));
     } finally {
       setBusyOrderId(null);
     }
@@ -199,8 +200,8 @@ export function RecentOrdersPanel({
             Recent Orders (Food &amp; Parcel)
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Randomized nearby food and parcel dispatches with live payout calculation in{' '}
-            {payRate.currency}
+            Click Log Order to add an order as Pending in your Delivery Task Ledger to complete or
+            cancel
           </p>
         </div>
 
@@ -266,7 +267,7 @@ export function RecentOrdersPanel({
           <tbody className="divide-y divide-slate-100 text-sm">
             {filteredOrders.map((order) => {
               const estPayout = calculateOrderPayout(order);
-              const isLogged = Boolean(loggedIds[order.id]);
+              const isLogged = existingTaskSet.has(order.orderCode);
               const isRowBusy = busyOrderId === order.id;
 
               return (
@@ -326,7 +327,7 @@ export function RecentOrdersPanel({
                       }`}
                     >
                       {isLogged ? (
-                        'Added'
+                        'In Ledger'
                       ) : isRowBusy ? (
                         'Saving...'
                       ) : (
