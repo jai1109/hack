@@ -761,14 +761,14 @@ export function LoginPage({
 
           <div id="cloud-sync" className="pt-4 md:pt-0 md:pl-6">
             <div className="text-xs font-semibold text-blue-700">
-              03. Profile &amp; Other Riders Record
+              03. Profile &amp; Recent Orders
             </div>
             <h3 className="mt-1 text-base font-semibold text-slate-900">
-              Dedicated Rider Profile &amp; Fleet Log
+              Partner Profile &amp; Food/Parcel Feed
             </h3>
             <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Store your vehicle type, operating city, partner code, and sample rider earnings
-              summaries safely inside your personal Cloud Firestore workspace.
+              Store your vehicle type, operating city, partner code, and log nearby food or parcel
+              orders directly into your Cloud Firestore ledger.
             </p>
           </div>
         </section>

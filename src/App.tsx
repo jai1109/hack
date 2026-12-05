@@ -12,17 +12,12 @@ import {
 import {
   createTaskInCloud,
   DEFAULT_PAY_RATE,
-  deletePartnerSampleFromCloud,
   deleteTaskFromCloud,
   ensureUserProfile,
   fetchPayRateSettings,
-  generateRandomGmailSamples,
-  PartnerSampleRecord,
   savePayRateSettings,
   saveUserProfile,
-  seedSampleGmailsInCloud,
   seedSampleShiftInCloud,
-  subscribePartnerSamples,
   subscribeUserTasks,
   transitionTaskStatusInCloud,
   updatePendingTaskInCloud,
@@ -33,7 +28,7 @@ import { ProfilePage } from './components/ProfilePage';
 import { EarningsSummary } from './components/EarningsSummary';
 import { TaskEntryForm } from './components/TaskEntryForm';
 import { PayRatePanel } from './components/PayRatePanel';
-import { SampleGmailsPanel } from './components/SampleGmailsPanel';
+import { RecentOrdersPanel } from './components/RecentOrdersPanel';
 import { TaskLedgerTable } from './components/TaskLedgerTable';
 import { BrandLogo } from './components/BrandLogo';
 
@@ -72,13 +67,10 @@ export default function App() {
   const [payRate, setPayRate] = useState<PayRateConfig>(DEFAULT_PAY_RATE);
   const [cloudTasks, setCloudTasks] = useState<DeliveryTask[]>([]);
   const [localTasks, setLocalTasks] = useState<DeliveryTask[]>([]);
-  const [cloudSamples, setCloudSamples] = useState<PartnerSampleRecord[]>([]);
-  const [localSamples, setLocalSamples] = useState<PartnerSampleRecord[]>([]);
 
   const [isLoadingCloud, setIsLoadingCloud] = useState(false);
   const [isSubmittingTask, setIsSubmittingTask] = useState(false);
   const [isSavingRate, setIsSavingRate] = useState(false);
-  const [isBusySamples, setIsBusySamples] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [guestMode, setGuestMode] = useState(false);
@@ -109,18 +101,16 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Load user profile, pay rate settings, and subscribe to cloud tasks & sample partners when authenticated
+  // Load user profile, pay rate settings, and subscribe to cloud tasks when authenticated
   useEffect(() => {
     if (!authReady || !user || isUnverifiedEmailUser) {
       setCloudTasks([]);
-      setCloudSamples([]);
       setIsLoadingCloud(false);
       return;
     }
 
     let isMounted = true;
     let unsubscribeTasks: (() => void) | undefined;
-    let unsubscribeSamples: (() => void) | undefined;
 
     const initCloudSession = async () => {
       setIsLoadingCloud(true);
@@ -145,18 +135,6 @@ export default function App() {
             setIsLoadingCloud(false);
           }
         );
-
-        unsubscribeSamples = subscribePartnerSamples(
-          user.uid,
-          (items) => {
-            if (!isMounted) return;
-            setCloudSamples(items);
-          },
-          (err) => {
-            if (!isMounted) return;
-            setBannerError(formatReadableError(err));
-          }
-        );
       } catch (err) {
         if (!isMounted) return;
         setBannerError(formatReadableError(err));
@@ -171,14 +149,10 @@ export default function App() {
       if (unsubscribeTasks) {
         unsubscribeTasks();
       }
-      if (unsubscribeSamples) {
-        unsubscribeSamples();
-      }
     };
   }, [authReady, user, isUnverifiedEmailUser, verificationRefreshCount]);
 
   const activeTasks = user ? cloudTasks : localTasks;
-  const activeSamples = user ? cloudSamples : localSamples;
 
   const shiftTasks = useMemo(
     () => activeTasks.filter((t) => t.shiftDate === shiftDate),
@@ -394,41 +368,8 @@ export default function App() {
     setLocalTasks((prev) => [...created, ...prev]);
   };
 
-  const handleGenerateAndStoreSamples = async () => {
-    setBannerError(null);
-    const generated = generateRandomGmailSamples(user?.uid ?? 'local_partner', payRate, shiftDate, 5);
-    if (user) {
-      setIsBusySamples(true);
-      try {
-        await seedSampleGmailsInCloud(user.uid, generated);
-      } catch (err) {
-        setBannerError(formatReadableError(err));
-      } finally {
-        setIsBusySamples(false);
-      }
-    } else {
-      setLocalSamples((prev) => [...generated, ...prev]);
-    }
-  };
-
-  const handleDeleteSample = async (sampleId: string) => {
-    setBannerError(null);
-    if (user) {
-      setIsBusySamples(true);
-      try {
-        await deletePartnerSampleFromCloud(user.uid, sampleId);
-      } catch (err) {
-        setBannerError(formatReadableError(err));
-      } finally {
-        setIsBusySamples(false);
-      }
-    } else {
-      setLocalSamples((prev) => prev.filter((s) => s.id !== sampleId));
-    }
-  };
-
   const handleSyncLocalTasksToCloud = async () => {
-    if (!user || (localTasks.length === 0 && localSamples.length === 0)) return;
+    if (!user || localTasks.length === 0) return;
     setBannerError(null);
     setIsLoadingCloud(true);
     try {
@@ -448,12 +389,7 @@ export default function App() {
         });
         await createTaskInCloud(user.uid, cloudCopy);
       }
-      if (localSamples.length > 0) {
-        const syncedSamples = localSamples.map((s) => ({ ...s, ownerId: user.uid }));
-        await seedSampleGmailsInCloud(user.uid, syncedSamples);
-      }
       setLocalTasks([]);
-      setLocalSamples([]);
     } catch (err) {
       setBannerError(formatReadableError(err));
     } finally {
@@ -623,7 +559,6 @@ export default function App() {
             user={user}
             profile={userProfile}
             allTasks={activeTasks}
-            otherRidersCount={activeSamples.length}
             payRate={payRate}
             currency={payRate.currency}
             isSaving={isSavingProfile}
@@ -711,15 +646,13 @@ export default function App() {
           </div>
         )}
 
-        {/* Sync prompt if local tasks or sample gmails exist after signing in */}
-        {user && (localTasks.length > 0 || localSamples.length > 0) && (
+        {/* Sync prompt if local tasks exist after signing in */}
+        {user && localTasks.length > 0 && (
           <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-700">
               You have{' '}
-              <span className="font-mono font-semibold">
-                {localTasks.length + localSamples.length}
-              </span>{' '}
-              unsaved local record(s) from before signing in. Save them to Cloud Firestore?
+              <span className="font-mono font-semibold">{localTasks.length}</span>{' '}
+              unsaved local task(s) from before signing in. Save them to Cloud Firestore?
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -731,10 +664,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setLocalTasks([]);
-                  setLocalSamples([]);
-                }}
+                onClick={() => setLocalTasks([])}
                 className="h-8 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
               >
                 Discard
@@ -780,13 +710,10 @@ export default function App() {
               onLoadSampleShift={handleLoadSampleShift}
             />
 
-            <SampleGmailsPanel
-              samples={activeSamples}
-              currency={payRate.currency}
-              isSignedIn={Boolean(user)}
-              isBusy={isBusySamples}
-              onGenerateAndStore={handleGenerateAndStoreSamples}
-              onDeleteSample={handleDeleteSample}
+            <RecentOrdersPanel
+              payRate={payRate}
+              isSubmitting={isSubmittingTask}
+              onLogOrderToLedger={handleAddTask}
             />
           </div>
         </div>

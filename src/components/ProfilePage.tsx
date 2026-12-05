@@ -13,7 +13,6 @@ interface ProfilePageProps {
   user: User | null;
   profile: UserProfileData;
   allTasks: DeliveryTask[];
-  otherRidersCount: number;
   payRate: PayRateConfig;
   currency: CurrencyCode;
   isSaving: boolean;
@@ -45,7 +44,6 @@ export function ProfilePage({
   user,
   profile,
   allTasks,
-  otherRidersCount,
   payRate,
   currency,
   isSaving,
@@ -214,8 +212,10 @@ export function ProfilePage({
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-slate-400">Other Riders Stored</span>
-                <span className="font-mono text-blue-400 tabular-nums">{otherRidersCount}</span>
+                <span className="text-slate-400">All-Time Logged Tasks</span>
+                <span className="font-mono text-blue-400 tabular-nums">
+                  {lifetimeSummary.totalTaskCount}
+                </span>
               </div>
             </div>
           </section>
