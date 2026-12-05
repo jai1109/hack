@@ -44,18 +44,25 @@ export async function ensureUserProfile(user: User): Promise<void> {
     .trim()
     .slice(0, 80);
 
+  let exists = false;
   try {
     const existingSnap = await getDoc(userRef);
-    if (!existingSnap.exists()) {
+    exists = existingSnap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  if (!exists) {
+    try {
       await setDoc(userRef, {
         uid: user.uid,
         displayName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 }
 

@@ -169,7 +169,7 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId) && existing().uid == userId;
+      allow get: if isOwner(userId) && isValidId(userId) && (resource == null || existing().uid == userId);
       allow list: if false;
       allow create: if isOwner(userId)
         && isValidId(userId)
@@ -190,7 +190,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(settingId)
           && settingId == 'payRate'
-          && existing().ownerId == userId;
+          && (resource == null || existing().ownerId == userId);
         allow list: if false;
         allow create: if isOwner(userId)
           && isValidId(userId)
@@ -216,7 +216,7 @@ service cloud.firestore {
         allow get: if isOwner(userId)
           && isValidId(userId)
           && isValidId(taskDocId)
-          && existing().ownerId == userId;
+          && (resource == null || existing().ownerId == userId);
         allow list: if isOwner(userId)
           && isValidId(userId)
           && existing().ownerId == request.auth.uid;
@@ -249,7 +249,7 @@ service cloud.firestore {
         allow get: if isOwner(userId)
           && isValidId(userId)
           && isValidId(sampleId)
-          && existing().ownerId == userId;
+          && (resource == null || existing().ownerId == userId);
         allow list: if isOwner(userId)
           && isValidId(userId)
           && existing().ownerId == request.auth.uid;

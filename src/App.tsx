@@ -26,7 +26,7 @@ import {
   transitionTaskStatusInCloud,
   updatePendingTaskInCloud,
 } from './services/deliveryService';
-import { AuthModal } from './components/AuthModal';
+import { LoginPage } from './components/LoginPage';
 import { EarningsSummary } from './components/EarningsSummary';
 import { TaskEntryForm } from './components/TaskEntryForm';
 import { PayRatePanel } from './components/PayRatePanel';
@@ -78,7 +78,7 @@ export default function App() {
   const [isBusySamples, setIsBusySamples] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -174,13 +174,14 @@ export default function App() {
     [shiftTasks]
   );
 
-  const handleOpenSignIn = () => {
+  const handleReturnToLogin = () => {
     setBannerError(null);
-    setIsAuthModalOpen(true);
+    setGuestMode(false);
   };
 
   const handleSignOut = async () => {
     setBannerError(null);
+    setGuestMode(false);
     try {
       await signOut(auth);
     } catch (err) {
@@ -453,6 +454,21 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 border-t-4 border-t-[#ffff1a] flex flex-col items-center justify-center gap-3 px-6">
+        <BrandLogo size={42} />
+        <p className="text-xs font-medium text-slate-500">Loading RouteLedger...</p>
+      </div>
+    );
+  }
+
+  // Page 1: Login Page
+  if (!user && !guestMode) {
+    return <LoginPage onContinueAsGuest={() => setGuestMode(true)} />;
+  }
+
+  // Page 2: Viewing & Storing Details Dashboard
   return (
     <div id="top" className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
@@ -508,7 +524,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={handleOpenSignIn}
+                onClick={handleReturnToLogin}
                 className="h-9 px-4 text-xs font-semibold text-slate-950 bg-[#ffff1a] border border-slate-900/20 rounded-lg hover:bg-[#eded00] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Sign in
@@ -679,11 +695,6 @@ export default function App() {
           <span>Completed tasks only · Cancelled and pending tasks excluded</span>
         </div>
       </footer>
-
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-      />
     </div>
   );
 }
