@@ -311,3 +311,138 @@ export async function seedSampleShiftInCloud(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export interface PartnerSampleRecord {
+  id: string;
+  ownerId: string;
+  partnerEmail: string;
+  completedRides: number;
+  totalDistanceKm: number;
+  totalEarnings: number;
+  shiftDate: string;
+  createdAtMs: number;
+}
+
+const SAMPLE_GMAIL_POOL = [
+  'arjun.express@gmail.com',
+  'priya.rides@gmail.com',
+  'karthik.delivery@gmail.com',
+  'sneha.courier@gmail.com',
+  'rohan.dispatch@gmail.com',
+  'ananya.routes@gmail.com',
+  'vikram.fleet@gmail.com',
+  'meera.drop@gmail.com',
+];
+
+export function generateRandomGmailSamples(
+  ownerId: string,
+  payRate: PayRateConfig,
+  shiftDate: string,
+  count = 5
+): PartnerSampleRecord[] {
+  const shuffled = [...SAMPLE_GMAIL_POOL].sort(() => Math.random() - 0.5).slice(0, count);
+  return shuffled.map((email, index) => {
+    const completedRides = Math.floor(Math.random() * 10) + 3; // 3 to 12 rides
+    let totalDistanceKm = 0;
+    let totalEarnings = 0;
+
+    for (let r = 0; r < completedRides; r += 1) {
+      const rideDist = Number((Math.random() * 11 + 1.5).toFixed(1)); // 1.5 - 12.5 km
+      const extraDist = Math.max(0, rideDist - payRate.baseDistanceKm);
+      const rideBonus = Math.random() > 0.65 ? Math.floor(Math.random() * 3 + 1) * 10 : 0;
+      totalDistanceKm += rideDist;
+      totalEarnings += payRate.basePay + extraDist * payRate.perKmRate + rideBonus;
+    }
+
+    return {
+      id: `gmail_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+      ownerId,
+      partnerEmail: email,
+      completedRides,
+      totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
+      totalEarnings: Number(totalEarnings.toFixed(2)),
+      shiftDate,
+      createdAtMs: Date.now() - index * 1000,
+    };
+  });
+}
+
+export function subscribePartnerSamples(
+  uid: string,
+  onSamples: (samples: PartnerSampleRecord[]) => void,
+  onFailure: (error: Error) => void
+): () => void {
+  const path = `users/${uid}/partnerSamples`;
+  const q = query(
+    collection(db, 'users', uid, 'partnerSamples'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PartnerSampleRecord[] = [];
+      for (const docSnap of snapshot.docs) {
+        const data = docSnap.data();
+        if (typeof data.partnerEmail === 'string') {
+          items.push({
+            id: docSnap.id,
+            ownerId: String(data.ownerId ?? uid),
+            partnerEmail: data.partnerEmail,
+            completedRides: Number(data.completedRides ?? 1),
+            totalDistanceKm: Number(data.totalDistanceKm ?? 0),
+            totalEarnings: Number(data.totalEarnings ?? 0),
+            shiftDate: String(data.shiftDate ?? DeliveryTask.getTodayIsoDate()),
+            createdAtMs: toMillis(data.createdAt),
+          });
+        }
+      }
+      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onSamples(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onFailure(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function seedSampleGmailsInCloud(
+  uid: string,
+  samples: PartnerSampleRecord[]
+): Promise<void> {
+  const path = `users/${uid}/partnerSamples`;
+  const capped = samples.slice(0, 10);
+  try {
+    const batch = writeBatch(db);
+    capped.forEach((sample) => {
+      const ref = doc(db, 'users', uid, 'partnerSamples', sample.id);
+      batch.set(ref, {
+        ownerId: uid,
+        partnerEmail: sample.partnerEmail,
+        completedRides: sample.completedRides,
+        totalDistanceKm: sample.totalDistanceKm,
+        totalEarnings: sample.totalEarnings,
+        shiftDate: sample.shiftDate,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePartnerSampleFromCloud(uid: string, sampleId: string): Promise<void> {
+  const path = `users/${uid}/partnerSamples/${sampleId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'partnerSamples', sampleId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

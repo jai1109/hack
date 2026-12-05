@@ -134,6 +134,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPartnerSample(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'partnerEmail', 'completedRides', 'totalDistanceKm',
+        'totalEarnings', 'shiftDate', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+        'ownerId', 'partnerEmail', 'completedRides', 'totalDistanceKm',
+        'totalEarnings', 'shiftDate', 'createdAt', 'updatedAt'
+      ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.partnerEmail is string
+        && data.partnerEmail.size() >= 11
+        && data.partnerEmail.size() <= 80
+        && data.partnerEmail.matches('^[a-zA-Z0-9._%+-]+@gmail\\.com$')
+        && data.completedRides is int
+        && data.completedRides >= 1
+        && data.completedRides <= 100
+        && (data.totalDistanceKm is int || data.totalDistanceKm is float)
+        && data.totalDistanceKm > 0
+        && data.totalDistanceKm <= 2000
+        && (data.totalEarnings is int || data.totalEarnings is float)
+        && data.totalEarnings >= 0
+        && data.totalEarnings <= 100000
+        && data.shiftDate is string
+        && data.shiftDate.size() == 10
+        && data.shiftDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId) && existing().uid == userId;
@@ -209,6 +242,28 @@ service cloud.firestore {
         allow delete: if isOwner(userId)
           && isValidId(userId)
           && isValidId(taskDocId)
+          && existing().ownerId == userId;
+      }
+
+      match /partnerSamples/{sampleId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sampleId)
+          && existing().ownerId == userId;
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sampleId)
+          && isValidPartnerSample(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sampleId)
           && existing().ownerId == userId;
       }
     }

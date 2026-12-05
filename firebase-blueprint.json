@@ -161,6 +161,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PartnerSample": {
+      "title": "PartnerSample",
+      "description": "Sample delivery partner Gmail record with randomized ride distance and earnings stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning this sample record."
+        },
+        "partnerEmail": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9._%+-]+@gmail\\.com$",
+          "description": "Sample delivery partner Gmail address."
+        },
+        "completedRides": {
+          "type": "number",
+          "description": "Number of completed rides for the sample partner."
+        },
+        "totalDistanceKm": {
+          "type": "number",
+          "description": "Total ride distance in kilometers."
+        },
+        "totalEarnings": {
+          "type": "number",
+          "description": "Total calculated earnings in INR."
+        },
+        "shiftDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Shift date in YYYY-MM-DD format."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "partnerEmail",
+        "completedRides",
+        "totalDistanceKm",
+        "totalEarnings",
+        "shiftDate",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -175,6 +235,10 @@
     "/users/{userId}/tasks/{taskDocId}": {
       "schema": { "$ref": "#/entities/DeliveryTask" },
       "description": "Delivery tasks recorded by the partner for daily earnings tracking."
+    },
+    "/users/{userId}/partnerSamples/{sampleId}": {
+      "schema": { "$ref": "#/entities/PartnerSample" },
+      "description": "Sample Gmail delivery partner records with randomized ride distance and earnings."
     }
   }
 }
