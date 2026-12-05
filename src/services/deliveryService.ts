@@ -16,8 +16,6 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
-  CURRENCY_META,
-  CurrencyCode,
   DeliveryStatus,
   DeliveryTask,
   PayRateConfig,
@@ -25,9 +23,9 @@ import {
 } from '../models/DeliveryTask';
 
 export const DEFAULT_PAY_RATE: PayRateConfig = {
-  basePay: 4.5,
-  perKmRate: 1.25,
-  currency: 'USD',
+  basePay: 45,
+  perKmRate: 12,
+  currency: 'INR',
 };
 
 function toMillis(value: unknown): number {
@@ -67,13 +65,13 @@ export async function fetchPayRateSettings(uid: string): Promise<PayRateConfig> 
       return DEFAULT_PAY_RATE;
     }
     const data = snap.data();
-    const currency = (
-      typeof data.currency === 'string' && data.currency in CURRENCY_META ? data.currency : 'USD'
-    ) as CurrencyCode;
+    if (data.currency !== 'INR') {
+      return DEFAULT_PAY_RATE;
+    }
     return {
       basePay: typeof data.basePay === 'number' ? data.basePay : DEFAULT_PAY_RATE.basePay,
       perKmRate: typeof data.perKmRate === 'number' ? data.perKmRate : DEFAULT_PAY_RATE.perKmRate,
-      currency,
+      currency: 'INR',
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -97,7 +95,7 @@ export async function savePayRateSettings(uid: string, config: PayRateConfig): P
         ownerId: uid,
         basePay: sanitizedBase,
         perKmRate: sanitizedPerKm,
-        currency: config.currency,
+        currency: 'INR',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -105,7 +103,7 @@ export async function savePayRateSettings(uid: string, config: PayRateConfig): P
       await updateDoc(ref, {
         basePay: sanitizedBase,
         perKmRate: sanitizedPerKm,
-        currency: config.currency,
+        currency: 'INR',
         updatedAt: serverTimestamp(),
       });
     }

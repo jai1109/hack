@@ -341,7 +341,7 @@ export default function App() {
 
   const handleExportCsv = () => {
     if (shiftTasks.length === 0) return;
-    const headers = ['Task ID', 'Shift Date', 'Distance (km)', 'Status', 'Base Pay', 'Distance Pay', 'Total Earnings', 'Notes'];
+    const headers = ['Task ID', 'Shift Date', 'Distance (km)', 'Status', 'Base Pay (INR)', 'Distance Pay (INR)', 'Total Earnings (INR)', 'Notes'];
     const rows = shiftTasks.map((t) => [
       t.taskId,
       t.shiftDate,

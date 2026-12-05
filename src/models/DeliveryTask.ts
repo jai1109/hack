@@ -1,6 +1,6 @@
 export type DeliveryStatus = 'completed' | 'pending' | 'cancelled';
 
-export type CurrencyCode = 'USD' | 'INR' | 'EUR' | 'GBP';
+export type CurrencyCode = 'INR';
 
 export interface PayRateConfig {
   basePay: number;
@@ -49,15 +49,12 @@ export const TASK_CONSTRAINTS = {
 } as const;
 
 export const CURRENCY_META: Record<CurrencyCode, { symbol: string; defaultBase: number; defaultPerKm: number }> = {
-  USD: { symbol: '$', defaultBase: 4.5, defaultPerKm: 1.25 },
   INR: { symbol: '₹', defaultBase: 45, defaultPerKm: 12 },
-  EUR: { symbol: '€', defaultBase: 4.0, defaultPerKm: 1.15 },
-  GBP: { symbol: '£', defaultBase: 3.8, defaultPerKm: 1.1 },
 };
 
-export function formatMoney(amount: number, currency: CurrencyCode): string {
-  const symbol = CURRENCY_META[currency]?.symbol ?? '$';
-  return `${symbol}${amount.toLocaleString('en-US', {
+export function formatMoney(amount: number, currency: CurrencyCode = 'INR'): string {
+  const symbol = CURRENCY_META[currency]?.symbol ?? '₹';
+  return `${symbol}${amount.toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

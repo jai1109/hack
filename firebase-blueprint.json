@@ -53,10 +53,10 @@
         },
         "currency": {
           "type": "string",
-          "enum": ["USD", "INR", "EUR", "GBP"],
+          "enum": ["INR"],
           "minLength": 3,
           "maxLength": 3,
-          "description": "Three-letter currency code."
+          "description": "Indian Rupee currency code (INR)."
         },
         "createdAt": {
           "type": "string",

@@ -20,10 +20,10 @@ export function EarningsSummary({ summary, currency, shiftDate }: EarningsSummar
           <div className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">
             {formatMoney(summary.totalEarnings, currency)}
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
+          <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
             <span>Base {formatMoney(summary.totalBaseEarnings, currency)}</span>
             <span aria-hidden="true">·</span>
-            <span>Dist {formatMoney(summary.totalDistanceEarnings, currency)}</span>
+            <span>{summary.totalDistanceCompleted.toFixed(1)} km ({formatMoney(summary.totalDistanceEarnings, currency)})</span>
           </div>
         </div>
 

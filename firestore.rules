@@ -61,7 +61,7 @@ service cloud.firestore {
         && data.perKmRate <= 100
         && data.currency is string
         && data.currency.size() == 3
-        && data.currency in ['USD', 'INR', 'EUR', 'GBP']
+        && data.currency == 'INR'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
