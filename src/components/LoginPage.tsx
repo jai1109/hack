@@ -23,19 +23,28 @@ type SecondaryAuthTab = 'phone' | 'email';
 
 const HERO_IMAGE_PATH = '/src/assets/images/delivery_partner_hero_1796457406790.jpg';
 
-function normalizePhoneNumber(raw: string): string | null {
+const COUNTRY_CODES = [
+  { code: '+91', label: 'IN (+91)' },
+  { code: '+1', label: 'US (+1)' },
+  { code: '+44', label: 'UK (+44)' },
+  { code: '+971', label: 'UAE (+971)' },
+  { code: '+65', label: 'SG (+65)' },
+  { code: '+61', label: 'AU (+61)' },
+];
+
+function normalizePhoneNumber(raw: string, countryCode: string): string | null {
   const cleaned = raw.replace(/[\s\-()]/g, '');
   if (!cleaned) return null;
   if (cleaned.startsWith('+')) {
     return /^\+[1-9]\d{7,14}$/.test(cleaned) ? cleaned : null;
   }
-  if (/^[6-9]\d{9}$/.test(cleaned)) {
-    return `+91${cleaned}`;
+  const digits = cleaned.replace(/\D/g, '');
+  if (!digits) return null;
+  if (countryCode === '+91' && /^91[6-9]\d{9}$/.test(digits)) {
+    return `+${digits}`;
   }
-  if (/^91[6-9]\d{9}$/.test(cleaned)) {
-    return `+${cleaned}`;
-  }
-  return null;
+  const candidate = `${countryCode}${digits}`;
+  return /^\+[1-9]\d{7,14}$/.test(candidate) ? candidate : null;
 }
 
 function mapAuthError(err: unknown): string {
@@ -46,7 +55,14 @@ function mapAuthError(err: unknown): string {
 
   switch (code) {
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is not enabled yet in Firebase Console -> Authentication -> Sign-in method.';
+      return 'Phone OTP sign-in is not enabled yet in Firebase Console -> Authentication -> Sign-in method -> Phone.';
+    case 'auth/billing-not-enabled':
+      return 'Real SMS OTP requires Firebase Blaze billing (or add test phone numbers in Firebase Console -> Authentication -> Sign-in method -> Phone).';
+    case 'auth/captcha-check-failed':
+    case 'auth/missing-client-identifier':
+      return 'reCAPTCHA verification did not complete. Please complete the verification check and click Send OTP again.';
+    case 'auth/quota-exceeded':
+      return 'SMS quota exceeded for this project right now. Try again later or use a Firebase test phone number.';
     case 'auth/unauthorized-domain': {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       return `Domain "${host}" is not authorized yet in Firebase Console -> Authentication -> Settings -> Authorized domains. Add "${host}" there or use the Gmail & Password tab below.`;
@@ -65,14 +81,15 @@ function mapAuthError(err: unknown): string {
       return 'An account already exists for this email. Switch to Sign In to log in.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters long.';
+    case 'auth/missing-phone-number':
     case 'auth/invalid-phone-number':
-      return 'Enter a valid 10-digit Indian mobile number or international number with country code (e.g. +919876543210).';
+      return 'Enter a valid mobile number (e.g. 9876543210 with +91 selected, or full +countrycode number).';
     case 'auth/invalid-verification-code':
       return 'The OTP code is incorrect. Please check and try again.';
     case 'auth/code-expired':
-      return 'This OTP has expired. Request a new code.';
+      return 'This OTP has expired. Click Resend OTP to get a new code.';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a moment before trying again.';
+      return 'Too many OTP requests. Please wait a moment before trying again.';
     default:
       return err instanceof Error ? err.message : 'Sign-in failed. Please try again.';
   }
@@ -88,10 +105,13 @@ export function LoginPage({
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   // Phone OTP state
+  const [countryCode, setCountryCode] = useState('+91');
   const [phoneInput, setPhoneInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
   const [formattedPhone, setFormattedPhone] = useState('');
+  const [resendSecondsLeft, setResendSecondsLeft] = useState(0);
+  const [useVisibleRecaptcha, setUseVisibleRecaptcha] = useState(false);
 
   // Email & Password state (works with any external Gmail)
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
@@ -114,6 +134,9 @@ export function LoginPage({
       }
       recaptchaVerifierRef.current = null;
     }
+    if (recaptchaContainerRef.current) {
+      recaptchaContainerRef.current.innerHTML = '';
+    }
   };
 
   useEffect(() => {
@@ -121,6 +144,14 @@ export function LoginPage({
       clearRecaptcha();
     };
   }, []);
+
+  useEffect(() => {
+    if (resendSecondsLeft <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendSecondsLeft]);
 
   const handleGoogleSignIn = async () => {
     setError(null);
@@ -135,16 +166,7 @@ export function LoginPage({
     }
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const normalized = normalizePhoneNumber(phoneInput);
-    if (!normalized) {
-      setError(
-        'Enter a valid 10-digit mobile number (or include country code like +919876543210).'
-      );
-      return;
-    }
-
+  const requestSmsOtp = async (normalizedPhone: string) => {
     setError(null);
     setNotice(null);
     setIsBusy(true);
@@ -153,20 +175,53 @@ export function LoginPage({
       if (!recaptchaContainerRef.current) {
         throw new Error('Verification widget container is not ready.');
       }
+      auth.useDeviceLanguage();
       const verifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
-        size: 'invisible',
+        size: useVisibleRecaptcha ? 'normal' : 'invisible',
+        'expired-callback': () => {
+          setError('reCAPTCHA expired. Please try sending the OTP again.');
+        },
       });
       recaptchaVerifierRef.current = verifier;
-      const result = await signInWithPhoneNumber(auth, normalized, verifier);
+      const result = await signInWithPhoneNumber(auth, normalizedPhone, verifier);
       setConfirmationResult(result);
-      setFormattedPhone(normalized);
+      setFormattedPhone(normalizedPhone);
       setOtpInput('');
+      setResendSecondsLeft(30);
+      setNotice(`6-digit OTP sent via SMS to ${normalizedPhone}.`);
     } catch (err) {
       clearRecaptcha();
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (
+        !useVisibleRecaptcha &&
+        (code === 'auth/captcha-check-failed' || code === 'auth/missing-client-identifier')
+      ) {
+        setUseVisibleRecaptcha(true);
+      }
       setError(mapAuthError(err));
     } finally {
       setIsBusy(false);
     }
+  };
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizePhoneNumber(phoneInput, countryCode);
+    if (!normalized) {
+      setError(
+        'Enter a valid mobile number (e.g. 9876543210 with +91 selected, or include country code).'
+      );
+      return;
+    }
+    await requestSmsOtp(normalized);
+  };
+
+  const handleResendOtp = async () => {
+    if (resendSecondsLeft > 0 || !formattedPhone) return;
+    await requestSmsOtp(formattedPhone);
   };
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
@@ -558,19 +613,34 @@ export function LoginPage({
                             htmlFor="login-phone-input"
                             className="block text-xs font-medium text-slate-700 mb-1.5"
                           >
-                            Mobile Number (India +91 default)
+                            Mobile Number (SMS OTP)
                           </label>
-                          <div className="relative">
-                            <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              id="login-phone-input"
-                              type="tel"
-                              value={phoneInput}
-                              onChange={(e) => setPhoneInput(e.target.value)}
-                              placeholder="9876543210 or +919876543210"
-                              autoComplete="tel"
-                              className="w-full h-11 pl-9 pr-3 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                            />
+                          <div className="flex items-center gap-2">
+                            <select
+                              aria-label="Country code"
+                              value={countryCode}
+                              onChange={(e) => setCountryCode(e.target.value)}
+                              className="h-11 px-2.5 text-xs font-mono font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 shrink-0"
+                            >
+                              {COUNTRY_CODES.map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+
+                            <div className="relative flex-1">
+                              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                id="login-phone-input"
+                                type="tel"
+                                value={phoneInput}
+                                onChange={(e) => setPhoneInput(e.target.value)}
+                                placeholder="9876543210"
+                                autoComplete="tel-national"
+                                className="w-full h-11 pl-9 pr-3 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
                           </div>
                         </div>
 
@@ -590,7 +660,9 @@ export function LoginPage({
                             className="block text-xs font-medium text-slate-700 mb-1.5"
                           >
                             Enter 6-digit OTP sent to{' '}
-                            <span className="font-mono">{formattedPhone}</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {formattedPhone}
+                            </span>
                           </label>
                           <input
                             id="login-otp-input"
@@ -615,13 +687,23 @@ export function LoginPage({
                           </button>
                           <button
                             type="button"
+                            disabled={isBusy || resendSecondsLeft > 0}
+                            onClick={() => void handleResendOtp()}
+                            className="h-11 px-3 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {resendSecondsLeft > 0 ? `Resend (${resendSecondsLeft}s)` : 'Resend'}
+                          </button>
+                          <button
+                            type="button"
                             disabled={isBusy}
                             onClick={() => {
+                              clearRecaptcha();
                               setConfirmationResult(null);
                               setOtpInput('');
                               setError(null);
+                              setNotice(null);
                             }}
-                            className="h-11 px-3.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                            className="h-11 px-3 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                           >
                             Change
                           </button>
@@ -702,7 +784,10 @@ export function LoginPage({
                     </form>
                   )}
 
-                  <div ref={recaptchaContainerRef} />
+                  <div
+                    ref={recaptchaContainerRef}
+                    className={useVisibleRecaptcha ? 'mt-3 flex justify-center' : ''}
+                  />
 
                   {notice && (
                     <p className="mt-3 text-xs font-medium text-emerald-700">{notice}</p>
