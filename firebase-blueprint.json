@@ -18,6 +18,27 @@
           "maxLength": 80,
           "description": "Display name of the delivery partner."
         },
+        "phone": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Contact mobile number of the delivery partner."
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["Bike", "Scooter", "EV", "Bicycle", "Van"],
+          "maxLength": 24,
+          "description": "Primary delivery vehicle type."
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Operating city or delivery zone."
+        },
+        "partnerCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Partner badge or fleet code."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

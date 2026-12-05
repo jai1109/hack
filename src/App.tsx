@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { Calendar, Download, RotateCcw } from 'lucide-react';
+import { Calendar, Download, RotateCcw, User as UserIcon } from 'lucide-react';
 import { auth } from './lib/firebase';
 import {
   DailyEarningsSummary,
@@ -19,14 +19,17 @@ import {
   generateRandomGmailSamples,
   PartnerSampleRecord,
   savePayRateSettings,
+  saveUserProfile,
   seedSampleGmailsInCloud,
   seedSampleShiftInCloud,
   subscribePartnerSamples,
   subscribeUserTasks,
   transitionTaskStatusInCloud,
   updatePendingTaskInCloud,
+  UserProfileData,
 } from './services/deliveryService';
 import { LoginPage } from './components/LoginPage';
+import { ProfilePage } from './components/ProfilePage';
 import { EarningsSummary } from './components/EarningsSummary';
 import { TaskEntryForm } from './components/TaskEntryForm';
 import { PayRatePanel } from './components/PayRatePanel';
@@ -79,11 +82,28 @@ export default function App() {
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [guestMode, setGuestMode] = useState(false);
+  const [activePage, setActivePage] = useState<'dashboard' | 'profile'>('dashboard');
+  const [userProfile, setUserProfile] = useState<UserProfileData>({
+    uid: 'local_partner',
+    displayName: 'Delivery Partner',
+    phone: '',
+    vehicleType: 'Bike',
+    city: '',
+    partnerCode: 'RL-LOCAL',
+  });
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
+  const [verificationRefreshCount, setVerificationRefreshCount] = useState(0);
+
+  const isUnverifiedEmailUser = Boolean(
+    user && !user.emailVerified && !emailVerifiedOverride && !user.phoneNumber
+  );
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
+      setEmailVerifiedOverride(Boolean(nextUser?.emailVerified));
       setAuthReady(true);
     });
     return unsubscribe;
@@ -91,7 +111,7 @@ export default function App() {
 
   // Load user profile, pay rate settings, and subscribe to cloud tasks & sample partners when authenticated
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady || !user || isUnverifiedEmailUser) {
       setCloudTasks([]);
       setCloudSamples([]);
       setIsLoadingCloud(false);
@@ -106,9 +126,10 @@ export default function App() {
       setIsLoadingCloud(true);
       setBannerError(null);
       try {
-        await ensureUserProfile(user);
+        const loadedProfile = await ensureUserProfile(user);
         const rates = await fetchPayRateSettings(user.uid);
         if (!isMounted) return;
+        setUserProfile(loadedProfile);
         setPayRate(rates);
 
         unsubscribeTasks = subscribeUserTasks(
@@ -154,7 +175,7 @@ export default function App() {
         unsubscribeSamples();
       }
     };
-  }, [authReady, user]);
+  }, [authReady, user, isUnverifiedEmailUser, verificationRefreshCount]);
 
   const activeTasks = user ? cloudTasks : localTasks;
   const activeSamples = user ? cloudSamples : localSamples;
@@ -176,16 +197,36 @@ export default function App() {
 
   const handleReturnToLogin = () => {
     setBannerError(null);
+    setActivePage('dashboard');
     setGuestMode(false);
   };
 
   const handleSignOut = async () => {
     setBannerError(null);
+    setActivePage('dashboard');
     setGuestMode(false);
     try {
       await signOut(auth);
     } catch (err) {
       setBannerError(formatReadableError(err));
+    }
+  };
+
+  const handleSaveProfile = async (next: Omit<UserProfileData, 'uid'>) => {
+    setBannerError(null);
+    setIsSavingProfile(true);
+    try {
+      if (user) {
+        const saved = await saveUserProfile(user.uid, next);
+        setUserProfile(saved);
+      } else {
+        setUserProfile({ uid: 'local_partner', ...next });
+      }
+    } catch (err) {
+      setBannerError(formatReadableError(err));
+      throw err;
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
@@ -463,7 +504,28 @@ export default function App() {
     );
   }
 
-  // Page 1: Login Page
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
+      setEmailVerifiedOverride(true);
+      setVerificationRefreshCount((c) => c + 1);
+    }
+  };
+
+  // Page 1: Login Page (or verification check for newly created email/password accounts)
+  if (isUnverifiedEmailUser) {
+    return (
+      <LoginPage
+        onContinueAsGuest={() => setGuestMode(true)}
+        pendingVerificationEmail={user?.email}
+        onRefreshVerification={handleRefreshVerification}
+        onCancelVerification={handleSignOut}
+      />
+    );
+  }
+
   if (!user && !guestMode) {
     return <LoginPage onContinueAsGuest={() => setGuestMode(true)} />;
   }
@@ -476,6 +538,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
+            onClick={() => setActivePage('dashboard')}
             className="group inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             <BrandLogo size={34} />
@@ -488,31 +551,51 @@ export default function App() {
           >
             <a
               href="#summary"
+              onClick={() => setActivePage('dashboard')}
               className="hover:text-blue-700 hover:underline decoration-blue-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Summary
             </a>
             <a
               href="#log-task"
+              onClick={() => setActivePage('dashboard')}
               className="hover:text-blue-700 hover:underline decoration-blue-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Log Task
             </a>
             <a
               href="#deliveries"
+              onClick={() => setActivePage('dashboard')}
               className="hover:text-emerald-700 hover:underline decoration-emerald-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Deliveries
             </a>
             <a
               href="#pay-rates"
+              onClick={() => setActivePage('dashboard')}
               className="hover:text-indigo-700 hover:underline decoration-indigo-600 decoration-2 underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Pay Rates
             </a>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setActivePage((prev) => (prev === 'profile' ? 'dashboard' : 'profile'))
+              }
+              aria-current={activePage === 'profile' ? 'page' : undefined}
+              className={`h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activePage === 'profile'
+                  ? 'bg-[#ffff1a] text-slate-950 border-slate-900/20'
+                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <UserIcon className="w-3.5 h-3.5" />
+              <span>Profile</span>
+            </button>
+
             {user ? (
               <button
                 type="button"
@@ -535,14 +618,34 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-6">
-        {/* Workspace Title & Shift Toolbar */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Daily Earnings Ledger
-            </h1>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>{user ? user.displayName || user.email || user.phoneNumber : 'Local Session'}</span>
+        {activePage === 'profile' ? (
+          <ProfilePage
+            user={user}
+            profile={userProfile}
+            allTasks={activeTasks}
+            otherRidersCount={activeSamples.length}
+            payRate={payRate}
+            currency={payRate.currency}
+            isSaving={isSavingProfile}
+            onSaveProfile={handleSaveProfile}
+            onBackToLedger={() => setActivePage('dashboard')}
+            onSignOut={handleSignOut}
+            onOpenLogin={handleReturnToLogin}
+          />
+        ) : (
+          <>
+            {/* Workspace Title & Shift Toolbar */}
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  Daily Earnings Ledger
+                </h1>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span>
+                    {user
+                      ? userProfile.displayName || user.displayName || user.email || user.phoneNumber
+                      : userProfile.displayName || 'Local Session'}
+                  </span>
               <span aria-hidden="true">·</span>
               <span>{user ? 'Cloud Sync Active' : 'Sign in with Gmail or number to save to cloud'}</span>
               <span aria-hidden="true">·</span>
@@ -687,6 +790,8 @@ export default function App() {
             />
           </div>
         </div>
+          </>
+        )}
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">

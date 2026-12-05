@@ -36,34 +36,132 @@ function toMillis(value: unknown): number {
   return Date.now();
 }
 
-export async function ensureUserProfile(user: User): Promise<void> {
+export type VehicleType = 'Bike' | 'Scooter' | 'EV' | 'Bicycle' | 'Van';
+
+export interface UserProfileData {
+  uid: string;
+  displayName: string;
+  phone: string;
+  vehicleType: VehicleType;
+  city: string;
+  partnerCode: string;
+}
+
+const VALID_VEHICLES: VehicleType[] = ['Bike', 'Scooter', 'EV', 'Bicycle', 'Van'];
+
+function sanitizeVehicle(value: unknown): VehicleType {
+  return typeof value === 'string' && VALID_VEHICLES.includes(value as VehicleType)
+    ? (value as VehicleType)
+    : 'Bike';
+}
+
+export async function ensureUserProfile(user: User): Promise<UserProfileData> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const phoneFallback = user.phoneNumber ? `Partner ${user.phoneNumber.slice(-4)}` : 'Delivery Partner';
-  const displayName = (user.displayName || user.email?.split('@')[0] || phoneFallback)
+  const defaultDisplayName = (user.displayName || user.email?.split('@')[0] || phoneFallback)
     .trim()
     .slice(0, 80);
+  const defaultPhone = (user.phoneNumber || '').trim().slice(0, 24);
 
-  let exists = false;
+  let existingData: Record<string, unknown> | null = null;
   try {
     const existingSnap = await getDoc(userRef);
-    exists = existingSnap.exists();
+    if (existingSnap.exists()) {
+      existingData = existingSnap.data();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  if (!exists) {
+  if (!existingData) {
     try {
       await setDoc(userRef, {
         uid: user.uid,
-        displayName,
+        displayName: defaultDisplayName,
+        phone: defaultPhone,
+        vehicleType: 'Bike',
+        city: '',
+        partnerCode: `RL-${user.uid.slice(0, 6).toUpperCase()}`,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, userPath);
     }
+    return {
+      uid: user.uid,
+      displayName: defaultDisplayName,
+      phone: defaultPhone,
+      vehicleType: 'Bike',
+      city: '',
+      partnerCode: `RL-${user.uid.slice(0, 6).toUpperCase()}`,
+    };
   }
+
+  return {
+    uid: user.uid,
+    displayName:
+      typeof existingData.displayName === 'string' && existingData.displayName.trim()
+        ? existingData.displayName
+        : defaultDisplayName,
+    phone: typeof existingData.phone === 'string' ? existingData.phone : defaultPhone,
+    vehicleType: sanitizeVehicle(existingData.vehicleType),
+    city: typeof existingData.city === 'string' ? existingData.city : '',
+    partnerCode:
+      typeof existingData.partnerCode === 'string'
+        ? existingData.partnerCode
+        : `RL-${user.uid.slice(0, 6).toUpperCase()}`,
+  };
+}
+
+export async function saveUserProfile(
+  uid: string,
+  profile: Omit<UserProfileData, 'uid'>
+): Promise<UserProfileData> {
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+  const cleanDisplayName = (profile.displayName.trim() || 'Delivery Partner').slice(0, 80);
+  const cleanPhone = profile.phone.trim().slice(0, 24);
+  const cleanVehicle = sanitizeVehicle(profile.vehicleType);
+  const cleanCity = profile.city.trim().slice(0, 60);
+  const cleanPartnerCode = profile.partnerCode.trim().slice(0, 32);
+
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      await setDoc(userRef, {
+        uid,
+        displayName: cleanDisplayName,
+        phone: cleanPhone,
+        vehicleType: cleanVehicle,
+        city: cleanCity,
+        partnerCode: cleanPartnerCode,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(userRef, {
+        displayName: cleanDisplayName,
+        phone: cleanPhone,
+        vehicleType: cleanVehicle,
+        city: cleanCity,
+        partnerCode: cleanPartnerCode,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+
+  return {
+    uid,
+    displayName: cleanDisplayName,
+    phone: cleanPhone,
+    vehicleType: cleanVehicle,
+    city: cleanCity,
+    partnerCode: cleanPartnerCode,
+  };
 }
 
 export async function fetchPayRateSettings(uid: string): Promise<PayRateConfig> {
